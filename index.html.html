@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JARVIS // Personal Command HUD</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js via CDN for interactive dynamic graphs -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Google Fonts: Inter + Cairo for crisp Arabic & English HUD typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Cairo', 'Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            hud: {
+              bg: '#040811',
+              panel: 'rgba(8, 17, 34, 0.78)',
+              card: 'rgba(11, 24, 48, 0.72)',
+              border: 'rgba(34, 211, 238, 0.22)',
+              cyan: '#22d3ee',
+              blue: '#3b82f6',
+              glow: 'rgba(34, 211, 238, 0.35)',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root {
+      --hud-cyan: #22d3ee;
+      --hud-blue: #3b82f6;
+      --hud-bg: #040811;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      background-color: var(--hud-bg);
+      color: #e2f1ff;
+      min-height: 100vh;
+      overflow-x: hidden;
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(34, 211, 238, 0.11), transparent 36%),
+        radial-gradient(circle at 85% 18%, rgba(59, 130, 246, 0.12), transparent 40%),
+        linear-gradient(to right, rgba(34, 211, 238, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(34, 211, 238, 0.035) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 38px 38px, 38px 38px;
+    }
+
+    /* Subtle HUD glass cards & glow borders */
+    .hud-card {
+      background: linear-gradient(155deg, rgba(10, 22, 44, 0.84) 0%, rgba(5, 12, 26, 0.9) 100%);
+      border: 1px solid rgba(34, 211, 238, 0.22);
+      box-shadow: 0 0 24px rgba(2, 132, 199, 0.08), inset 0 1px 0 rgba(165, 243, 252, 0.12);
+      backdrop-filter: blur(12px);
+      transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+    }
+
+    .hud-card:hover {
+      border-color: rgba(34, 211, 238, 0.42);
+      box-shadow: 0 0 28px rgba(34, 211, 238, 0.14), inset 0 1px 0 rgba(165, 243, 252, 0.18);
+    }
+
+    .hud-pill-glow {
+      box-shadow: 0 0 14px rgba(34, 211, 238, 0.24);
+    }
+
+    /* Arc reactor / HUD ring animation */
+    @keyframes hudSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes pulseRing {
+      0%, 100% { opacity: 0.55; transform: scale(0.98); }
+      50% { opacity: 1; transform: scale(1.03); }
+    }
+
+    .hud-ring-spin {
+      animation: hudSpin 18s linear infinite;
+      transform-origin: center;
+    }
+
+    .hud-pulse {
+      animation: pulseRing 2.6s ease-in-out infinite;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(6, 14, 28, 0.6);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(34, 211, 238, 0.28);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(34, 211, 238, 0.48);
+    }
+  </style>
+</head>
+
+<body class="antialiased selection:bg-cyan-400/25 selection:text-cyan-200">
+  <!-- Toast / HUD Notification Banner (replaces alert/confirm) -->
+  <div id="hudToast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden max-w-md w-[92%] rounded-2xl border border-cyan-400/50 bg-slate-950/95 px-4 py-3 text-sm text-cyan-100 shadow-2xl shadow-cyan-500/20 backdrop-blur-md">
+    <div class="flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span class="h-2.5 w-2.5 rounded-full bg-cyan-400 animate-ping"></span>
+        <span id="hudToastText" class="font-medium"></span>
+      </div>
+      <button id="hudToastClose" class="text-cyan-300/70 hover:text-cyan-200 text-xs px-2 py-1 rounded-lg">✕</button>
+    </div>
+  </div>
+
+  <!-- Top Navigation / Status Header -->
+  <header class="sticky top-0 z-30 border-b border-cyan-400/20 bg-slate-950/80 backdrop-blur-xl">
+    <div class="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <!-- Brand & HUD Arc Core -->
+        <div class="flex items-center gap-3.5">
+          <div class="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-400/40 bg-cyan-950/50 hud-pill-glow">
+            <!-- Custom inline SVG Arc Reactor / HUD emblem -->
+            <svg class="h-8 w-8 text-cyan-400" viewBox="0 0 64 64" fill="none">
+              <circle cx="32" cy="32" r="26" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 4" class="hud-ring-spin" opacity="0.8" />
+              <circle cx="32" cy="32" r="18" stroke="#3b82f6" stroke-width="1.5" opacity="0.7" />
+              <circle cx="32" cy="32" r="9" fill="rgba(34, 211, 238, 0.22)" stroke="currentColor" stroke-width="2" />
+              <circle cx="32" cy="32" r="4" fill="#a5f3fc" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg sm:text-xl font-bold tracking-wider text-cyan-200 font-mono">J.A.R.V.I.S</h1>
+              <span class="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-mono text-emerald-300">
+                ONLINE
+              </span>
+            </div>
+            <p id="subtitleText" class="text-xs text-slate-400">نظام القيادة والتحكم الشخصي الذكي</p>
+          </div>
+        </div>
+
+        <!-- Live Clock & Date -->
+        <div class="flex items-center gap-3 rounded-2xl border border-cyan-400/20 bg-slate-900/70 px-3.5 py-2">
+          <div class="text-start">
+            <div id="liveClock" class="font-mono text-sm sm:text-base font-semibold text-cyan-300 tracking-wider">00:00:00</div>
+            <div id="liveDate" class="text-[11px] text-slate-400">---</div>
+          </div>
+        </div>
+
+        <!-- Controls: Language Toggle + TTS Voice Toggle -->
+        <div class="flex items-center gap-2">
+          <button id="ttsToggleBtn" type="button" class="flex items-center gap-1.5 rounded-xl border border-cyan-400/30 bg-cyan-950/40 px-3 py-2 text-xs font-medium text-cyan-200 hover:bg-cyan-900/50 transition" title="Toggle Voice Output">
+            <svg class="h-4 w-4 text-cyan-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+              <path id="ttsWavePath" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+            <span id="ttsLabel">الصوت: مفعل</span>
+          </button>
+
+          <button id="langToggleBtn" type="button" class="rounded-xl border border-blue-400/40 bg-blue-600/20 px-3.5 py-2 text-xs font-semibold text-blue-200 hover:bg-blue-600/35 transition font-mono">
+            EN / عربي
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Dashboard Grid -->
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+    <!-- Top Row: JARVIS Command Console & Voice Assistant (Span 7) + Telemetry Summary (Span 5) -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Command Console & Speech Assistant -->
+      <div class="lg:col-span-7 hud-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/15 pb-3.5">
+          <div class="flex items-center gap-2.5">
+            <span class="h-2.5 w-2.5 rounded-full bg-cyan-400 hud-pulse"></span>
+            <h2 id="consoleTitle" class="text-base sm:text-lg font-bold text-cyan-100">وحدة الأوامر والصوت الذكية</h2>
+          </div>
+          <span id="voiceStatusBadge" class="rounded-full border border-cyan-400/25 bg-slate-900/80 px-3 py-1 text-xs font-mono text-cyan-300">
+            STANDBY
+          </span>
+        </div>
+
+        <!-- Quick Command Chips -->
+        <div class="flex flex-wrap gap-2">
+          <button data-quick-cmd="status" class="quick-cmd-btn rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50 transition">
+            ⚡ تقرير الحالة
+          </button>
+          <button data-quick-cmd="time" class="quick-cmd-btn rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50 transition">
+            🕒 الوقت والتاريخ
+          </button>
+          <button data-quick-cmd="focus" class="quick-cmd-btn rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200 hover:bg-cyan-500/20 hover:border-cyan-400/50 transition">
+            🎯 وضع التركيز
+          </button>
+          <button data-quick-cmd="clear" class="quick-cmd-btn rounded-xl border border-slate-600/40 bg-slate-800/50 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-700/60 transition">
+            🧹 مسح السجل
+          </button>
+        </div>
+
+        <!-- Console Output Feed -->
+        <div id="consoleOutput" class="h-52 sm:h-56 overflow-y-auto rounded-2xl border border-cyan-400/15 bg-slate-950/80 p-3.5 space-y-2.5 text-xs sm:text-sm font-sans">
+          <!-- Messages injected dynamically -->
+        </div>
+
+        <!-- Command Input & Voice Mic Trigger -->
+        <form id="commandForm" class="flex items-center gap-2">
+          <input
+            id="commandInput"
+            type="text"
+            autocomplete="off"
+            placeholder="اكتب أمراً لجارفيس... مثل: أضف مهمة مراجعة التقرير"
+            class="flex-1 rounded-2xl border border-cyan-400/30 bg-slate-950/85 px-4 py-3 text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/20 transition"
+          />
+
+          <button
+            id="micBtn"
+            type="button"
+            class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-cyan-400/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/30 transition"
+            title="Voice Input (Speech-to-Text)"
+          >
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+              <line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+          </button>
+
+          <button
+            id="sendCmdBtn"
+            type="submit"
+            class="rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 px-5 py-3 text-sm font-bold text-slate-950 hover:from-cyan-400 hover:to-blue-500 shadow-lg shadow-cyan-500/25 transition"
+          >
+            <span id="sendBtnText">إرسال</span>
+          </button>
+        </form>
+      </div>
+
+      <!-- Right Column: Live HUD Metrics & Quick System Snapshot -->
+      <div class="lg:col-span-5 flex flex-col gap-6">
+        <div class="hud-card rounded-3xl p-5 sm:p-6 flex-1 flex flex-col justify-between space-y-5">
+          <div class="flex items-center justify-between border-b border-cyan-400/15 pb-3.5">
+            <h2 id="metricsTitle" class="text-base sm:text-lg font-bold text-cyan-100">مؤشرات الأداء اللحظية</h2>
+            <span class="font-mono text-xs text-cyan-400">TELEMETRY v2.6</span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3.5">
+            <div class="rounded-2xl border border-cyan-400/20 bg-slate-950/65 p-3.5">
+              <div id="metricTasksLabel" class="text-xs text-slate-400">المهام النشطة</div>
+              <div id="activeTasksCount" class="mt-1 font-mono text-2xl font-bold text-cyan-300">0</div>
+              <div id="completedTasksSub" class="mt-1 text-[11px] text-emerald-400">0 مكتملة</div>
+            </div>
+
+            <div class="rounded-2xl border border-blue-400/20 bg-slate-950/65 p-3.5">
+              <div id="metricVaultLabel" class="text-xs text-slate-400">روابط الخزنة</div>
+              <div id="vaultLinksCount" class="mt-1 font-mono text-2xl font-bold text-blue-300">0</div>
+              <div id="vaultLockStateText" class="mt-1 text-[11px] text-amber-300">مقفلة</div>
+            </div>
+
+            <div class="rounded-2xl border border-cyan-400/20 bg-slate-950/65 p-3.5">
+              <div id="metricFocusLabel" class="text-xs text-slate-400">مؤشر التركيز</div>
+              <div id="focusScoreValue" class="mt-1 font-mono text-2xl font-bold text-cyan-300">92%</div>
+              <div class="mt-1.5 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                <div id="focusScoreBar" class="h-full rounded-full bg-gradient-to-r from-cyan-400 to-blue-500" style="width: 92%"></div>
+              </div>
+            </div>
+
+            <div class="rounded-2xl border border-cyan-400/20 bg-slate-950/65 p-3.5">
+              <div id="metricLatencyLabel" class="text-xs text-slate-400">استجابة النظام</div>
+              <div class="mt-1 font-mono text-2xl font-bold text-emerald-300">14<span class="text-xs font-normal text-slate-400 ms-1">ms</span></div>
+              <div id="metricLinkStatus" class="mt-1 text-[11px] text-cyan-300/80">اتصال مستقر</div>
+            </div>
+          </div>
+
+          <!-- Interactive Focus / Productivity Adjustment Slider -->
+          <div class="rounded-2xl border border-cyan-400/15 bg-slate-950/60 p-3.5 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span id="focusSliderLabel" class="text-slate-300">ضبط مستوى التركيز اليومي</span>
+              <span id="focusSliderVal" class="font-mono text-cyan-300">92%</span>
+            </div>
+            <input id="focusSlider" type="range" min="10" max="100" value="92" class="w-full accent-cyan-400 cursor-pointer" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Middle Row: Dynamic Interactive Chart (Span 6) + Tasks & Reminders Checklist (Span 6) -->
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Dynamic Interactive Analytics Chart -->
+      <div class="lg:col-span-6 hud-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-cyan-400/15 pb-3.5">
+          <div>
+            <h2 id="chartSectionTitle" class="text-base sm:text-lg font-bold text-cyan-100">الرسوم البيانية التفاعلية</h2>
+            <p id="chartSectionDesc" class="text-xs text-slate-400">تحديث فوري للبيانات وتبديل نوع الرسم</p>
+          </div>
+
+          <div class="flex items-center gap-1.5 rounded-xl border border-cyan-400/20 bg-slate-950/75 p-1">
+            <button id="chartTypeBar" type="button" class="rounded-lg bg-cyan-500/25 px-2.5 py-1 text-xs font-mono text-cyan-200 transition">BAR</button>
+            <button id="chartTypeLine" type="button" class="rounded-lg px-2.5 py-1 text-xs font-mono text-slate-400 hover:text-cyan-200 transition">LINE</button>
+          </div>
+        </div>
+
+        <!-- Chart Canvas Container -->
+        <div class="relative h-56 sm:h-64 w-full rounded-2xl border border-cyan-400/15 bg-slate-950/75 p-3">
+          <canvas id="dynamicHudChart"></canvas>
+        </div>
+
+        <!-- Dynamic Data Entry Form -->
+        <form id="chartUpdateForm" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-1">
+          <input
+            id="chartLabelInput"
+            type="text"
+            placeholder="التصنيف (مثال: السبت)"
+            class="sm:col-span-5 rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3 py-2.5 text-xs sm:text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+          />
+          <input
+            id="chartValueInput"
+            type="number"
+            step="any"
+            placeholder="القيمة (مثال: 85)"
+            class="sm:col-span-4 rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3 py-2.5 text-xs sm:text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none font-mono"
+          />
+          <button
+            id="chartAddBtn"
+            type="submit"
+            class="sm:col-span-3 rounded-xl border border-cyan-400/40 bg-cyan-500/20 px-3 py-2.5 text-xs sm:text-sm font-semibold text-cyan-200 hover:bg-cyan-500/35 transition"
+          >
+            إضافة / تحديث
+          </button>
+        </form>
+      </div>
+
+      <!-- Tasks & Reminders Checklist -->
+      <div class="lg:col-span-6 hud-card rounded-3xl p-5 sm:p-6 flex flex-col justify-between space-y-4">
+        <div class="flex items-center justify-between border-b border-cyan-400/15 pb-3.5">
+          <div>
+            <h2 id="tasksTitle" class="text-base sm:text-lg font-bold text-cyan-100">قائمة المهام والتذكيرات</h2>
+            <p id="tasksSubtitle" class="text-xs text-slate-400">تنظيم الأولويات والمهام اليومية</p>
+          </div>
+          <button id="clearCompletedBtn" type="button" class="rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20 transition">
+            حذف المكتمل
+          </button>
+        </div>
+
+        <!-- Add Task Form -->
+        <form id="taskForm" class="flex flex-col sm:flex-row gap-2">
+          <input
+            id="taskInput"
+            type="text"
+            placeholder="أضف مهمة جديدة أو تذكيراً..."
+            class="flex-1 rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3.5 py-2.5 text-xs sm:text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+          />
+          <select id="taskPriority" class="rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3 py-2.5 text-xs sm:text-sm text-cyan-200 focus:border-cyan-400 focus:outline-none">
+            <option value="high">عالية / HIGH</option>
+            <option value="normal" selected>متوسطة / NORMAL</option>
+            <option value="low">منخفضة / LOW</option>
+          </select>
+          <button type="submit" class="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:from-cyan-400 hover:to-blue-500 transition">
+            + إضافة
+          </button>
+        </form>
+
+        <!-- Tasks List -->
+        <ul id="taskList" class="h-64 sm:h-72 overflow-y-auto space-y-2 pe-1">
+          <!-- Tasks rendered dynamically -->
+        </ul>
+      </div>
+    </section>
+
+    <!-- Bottom Row: Quick Links Vault with PIN Lock Toggle -->
+    <section class="hud-card rounded-3xl p-5 sm:p-6 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-400/15 pb-4">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 items-center justify-center rounded-2xl border border-cyan-400/30 bg-cyan-950/50 text-cyan-300">
+            <svg id="vaultLockIcon" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </div>
+          <div>
+            <h2 id="vaultTitle" class="text-base sm:text-lg font-bold text-cyan-100">خزنة الروابط السريعة المحمية بـ PIN</h2>
+            <p id="vaultSubtitle" class="text-xs text-slate-400">الرمز الافتراضي: 1234 — يمكنك قفل الخزنة أو فتحها وتغيير الرمز</p>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="vaultToggleLockBtn" type="button" class="rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs sm:text-sm font-semibold text-amber-200 hover:bg-amber-500/25 transition">
+            فتح / قفل الخزنة
+          </button>
+          <button id="vaultChangePinBtn" type="button" class="rounded-xl border border-cyan-400/30 bg-slate-900/80 px-3 py-2 text-xs text-cyan-200 hover:bg-slate-800 transition">
+            تغيير PIN
+          </button>
+        </div>
+      </div>
+
+      <!-- PIN Unlock / Change Bar -->
+      <div id="pinGatePanel" class="rounded-2xl border border-amber-400/30 bg-slate-950/85 p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div class="space-y-0.5">
+          <div id="pinPromptTitle" class="text-sm font-semibold text-amber-200">الخزنة مقفلة حالياً</div>
+          <div id="pinPromptDesc" class="text-xs text-slate-400">أدخل رمز PIN المكون من 4 أرقام للوصول إلى الروابط وإدارتها</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <input
+            id="pinInput"
+            type="password"
+            maxlength="8"
+            placeholder="PIN"
+            class="w-28 sm:w-32 rounded-xl border border-cyan-400/30 bg-slate-900 px-3.5 py-2.5 text-center font-mono text-sm tracking-widest text-cyan-100 focus:border-cyan-400 focus:outline-none"
+          />
+          <button id="pinSubmitBtn" type="button" class="rounded-xl bg-cyan-500 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:bg-cyan-400 transition">
+            تأكيد
+          </button>
+        </div>
+      </div>
+
+      <!-- Unlocked Vault Content -->
+      <div id="vaultUnlockedContent" class="hidden space-y-4">
+        <form id="vaultAddForm" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <input
+            id="vaultNameInput"
+            type="text"
+            placeholder="اسم الرابط (مثال: GitHub)"
+            class="sm:col-span-4 rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3.5 py-2.5 text-xs sm:text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+          />
+          <input
+            id="vaultUrlInput"
+            type="url"
+            placeholder="https://example.com"
+            class="sm:col-span-5 rounded-xl border border-cyan-400/25 bg-slate-950/85 px-3.5 py-2.5 text-xs sm:text-sm text-cyan-50 placeholder-slate-500 focus:border-cyan-400 focus:outline-none font-mono"
+          />
+          <button
+            type="submit"
+            class="sm:col-span-3 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-slate-950 hover:from-cyan-400 hover:to-blue-500 transition"
+          >
+            + حفظ رابط
+          </button>
+        </form>
+
+        <div id="vaultLinksGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <!-- Vault links rendered dynamically -->
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      // =========================================================================
+      // 1. BILINGUAL DICTIONARY (ARABIC / ENGLISH) & STATE INITIALIZATION
+      // =========================================================================
+      const STORAGE_KEY = "jarvis_hud_state_v1";
+
+      const i18n = {
+        ar: {
+          dir: "rtl",
+          lang: "ar",
+          subtitle: "نظام القيادة والتحكم الشخصي الذكي",
+          ttsOn: "الصوت: مفعل",
+          ttsOff: "الصوت: صامت",
+          consoleTitle: "وحدة الأوامر والصوت الذكية",
+          cmdPlaceholder: "اكتب أمراً لجارفيس... مثل: أضف مهمة مراجعة التقرير أو حالة النظام",
+          sendBtn: "إرسال",
+          quickStatus: "⚡ تقرير الحالة",
+          quickTime: "🕒 الوقت والتاريخ",
+          quickFocus: "🎯 وضع التركيز",
+          quickClear: "🧹 مسح السجل",
+          metricsTitle: "مؤشرات الأداء اللحظية",
+          metricTasksLabel: "المهام النشطة",
+          completedSuffix: "مكتملة",
+          metricVaultLabel: "روابط الخزنة",
+          vaultLocked: "مقفلة",
+          vaultUnlocked: "مفتوحة",
+          metricFocusLabel: "مؤشر التركيز",
+          metricLatencyLabel: "استجابة النظام",
+          metricLinkStatus: "اتصال مستقر",
+          focusSliderLabel: "ضبط مستوى التركيز اليومي",
+          chartSectionTitle: "الرسوم البيانية التفاعلية",
+          chartSectionDesc: "تحديث فوري للبيانات وتبديل نوع الرسم",
+          chartLabelPlaceholder: "التصنيف (مثال: السبت)",
+          chartValuePlaceholder: "القيمة (مثال: 85)",
+          chartAddBtn: "إضافة / تحديث",
+          tasksTitle: "قائمة المهام والتذكيرات",
+          tasksSubtitle: "تنظيم الأولويات والمهام اليومية",
+          clearCompletedBtn: "حذف المكتمل",
+          taskPlaceholder: "أضف مهمة جديدة أو تذكيراً...",
+          addTaskBtn: "+ إضافة",
+          prioHigh: "عالية / HIGH",
+          prioNormal: "متوسطة / NORMAL",
+          prioLow: "منخفضة / LOW",
+          vaultTitle: "خزنة الروابط السريعة المحمية بـ PIN",
+          vaultSubtitle: "تحكم كامل بالروابط السريعة مع حماية برمز PIN",
+          vaultToggleLock: "فتح / قفل الخزنة",
+          vaultChangePin: "تغيير PIN",
+          pinLockedTitle: "الخزنة مقفلة حالياً",
+          pinChangeTitle: "تعيين رمز PIN جديد",
+          pinLockedDesc: "أدخل رمز PIN المكون من 4 أرقام أو أكثر للوصول إلى الروابط",
+          pinChangeDesc: "أدخل رمز PIN الجديد (4 أرقام على الأقل) لحفظه",
+          pinConfirmBtn: "تأكيد",
+          vaultNamePlaceholder: "اسم الرابط (مثال: GitHub)",
+          vaultUrlPlaceholder: "https://example.com",
+          vaultSaveBtn: "+ حفظ رابط",
+          greeting: "مرحباً بك سيدي. جارفيس جاهز لتنفيذ أوامرك الصوتية والنصية.",
+          listening: "جارٍ الاستماع...",
+          standby: "STANDBY",
+          toastPinWrong: "رمز PIN غير صحيح! حاول مرة أخرى.",
+          toastPinUpdated: "تم تحديث رمز PIN بنجاح.",
+          toastPinShort: "يرجى إدخال رمز PIN من 4 خانات على الأقل.",
+          toastChartUpdated: "تم تحديث الرسم البياني بنجاح.",
+          toastInvalidUrl: "يرجى إدخال رابط يبدأ بـ http:// أو https://"
+        },
+        en: {
+          dir: "ltr",
+          lang: "en",
+          subtitle: "Personal Command & Smart Assistant HUD",
+          ttsOn: "Voice: ON",
+          ttsOff: "Voice: MUTED",
+          consoleTitle: "Command & Voice Console",
+          cmdPlaceholder: "Type a command for JARVIS... e.g. 'add task review report' or 'status'",
+          sendBtn: "Send",
+          quickStatus: "⚡ Status Report",
+          quickTime: "🕒 Time & Date",
+          quickFocus: "🎯 Focus Mode",
+          quickClear: "🧹 Clear Log",
+          metricsTitle: "Live System Telemetry",
+          metricTasksLabel: "Active Tasks",
+          completedSuffix: "completed",
+          metricVaultLabel: "Vault Links",
+          vaultLocked: "Locked",
+          vaultUnlocked: "Unlocked",
+          metricFocusLabel: "Focus Index",
+          metricLatencyLabel: "System Latency",
+          metricLinkStatus: "Link Stable",
+          focusSliderLabel: "Daily Focus Calibration",
+          chartSectionTitle: "Dynamic Interactive Charts",
+          chartSectionDesc: "Live data updates & chart visualization mode",
+          chartLabelPlaceholder: "Label (e.g. Sat)",
+          chartValuePlaceholder: "Value (e.g. 85)",
+          chartAddBtn: "Add / Update",
+          tasksTitle: "Tasks & Reminders",
+          tasksSubtitle: "Prioritize daily objectives & reminders",
+          clearCompletedBtn: "Clear Done",
+          taskPlaceholder: "Add a new task or reminder...",
+          addTaskBtn: "+ Add",
+          prioHigh: "HIGH",
+          prioNormal: "NORMAL",
+          prioLow: "LOW",
+          vaultTitle: "PIN-Protected Quick Links Vault",
+          vaultSubtitle: "Secure quick-launch links behind a PIN lock toggle",
+          vaultToggleLock: "Lock / Unlock Vault",
+          vaultChangePin: "Change PIN",
+          pinLockedTitle: "Vault is Currently Locked",
+          pinChangeTitle: "Set New Vault PIN",
+          pinLockedDesc: "Enter your PIN (4+ digits) to view and manage quick links",
+          pinChangeDesc: "Enter a new PIN (4+ digits) to save it",
+          pinConfirmBtn: "Confirm",
+          vaultNamePlaceholder: "Link Name (e.g. GitHub)",
+          vaultUrlPlaceholder: "https://example.com",
+          vaultSaveBtn: "+ Save Link",
+          greeting: "Welcome back, sir. JARVIS is online and ready for voice or text commands.",
+          listening: "LISTENING...",
+          standby: "STANDBY",
+          toastPinWrong: "Incorrect PIN! Please try again.",
+          toastPinUpdated: "Vault PIN updated successfully.",
+          toastPinShort: "Please enter at least 4 digits for the PIN.",
+          toastChartUpdated: "Chart data updated.",
+          toastInvalidUrl: "Please enter a valid URL starting with http:// or https://"
+        }
+      };
+
+      const defaultState = {
+        lang: "ar",
+        ttsEnabled: true,
+        focusScore: 92,
+        chartType: "bar",
+        chartData: {
+          labels: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+          values: [68, 76, 82, 79, 92]
+        },
+        tasks: [
+          { id: 1, text: "مراجعة خطة المشروع الأسبوعية / Weekly sprint review", priority: "high", done: false },
+          { id: 2, text: "تحديث قاعدة المعرفة والروابط / Update vault links", priority: "normal", done: false },
+          { id: 3, text: "جلسة تركيز عميق 45 دقيقة / 45m deep focus block", priority: "low", done: true }
+        ],
+        vault: {
+          locked: true,
+          pin: "1234",
+          changingPin: false,
+          links: [
+            { id: 1, name: "GitHub", url: "https://github.com" },
+            { id: 2, name: "Google Drive", url: "https://drive.google.com" },
+            { id: 3, name: "Calendar", url: "https://calendar.google.com" },
+            { id: 4, name: "YouTube", url: "https://youtube.com" }
+          ]
+        },
+        logs: []
+      };
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return structuredClone(defaultState);
+          const parsed = JSON.parse(raw);
+          return {
+            ...structuredClone(defaultState),
+            ...parsed,
+            chartData: {
+              ...structuredClone(defaultState.chartData),
+              ...(parsed.chartData || {})
+            },
+            vault: {
+              ...structuredClone(defaultState.vault),
+              ...(parsed.vault || {}),
+              changingPin: false
+            }
+          };
+        } catch (err) {
+          return structuredClone(defaultState);
+        }
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (err) {
+          // Ignore storage quota errors
+        }
+      }
+
+      const state = loadState();
+      if (!state.logs || state.logs.length === 0) {
+        state.logs = [
+          { sender: "jarvis", text: i18n[state.lang].greeting, time: formatShortTime(new Date()) }
+        ];
+      }
+
+      // =========================================================================
+      // 2. TOAST & SPEECH SYNTHESIS (TTS) + SPEECH RECOGNITION (STT)
+      // =========================================================================
+      let toastTimer = null;
+      function showToast(msg) {
+        const toast = document.getElementById("hudToast");
+        const toastText = document.getElementById("hudToastText");
+        toastText.textContent = msg;
+        toast.classList.remove("hidden");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toast.classList.add("hidden");
+        }, 3200);
+      }
+
+      document.getElementById("hudToastClose").addEventListener("click", () => {
+        document.getElementById("hudToast").classList.add("hidden");
+      });
+
+      function speak(text) {
+        if (!state.ttsEnabled || !("speechSynthesis" in window)) return;
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = state.lang === "ar" ? "ar-SA" : "en-US";
+          utterance.rate = 1.02;
+          utterance.pitch = 1.0;
+          window.speechSynthesis.speak(utterance);
+        } catch (err) {
+          // Speech synthesis fallback silently ignored
+        }
+      }
+
+      function formatShortTime(dateObj) {
+        return dateObj.toLocaleTimeString(state.lang === "ar" ? "ar-SA" : "en-US", {
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+      }
+
+      // =========================================================================
+      // 3. LIVE CLOCK & DATE
+      // =========================================================================
+      function updateClock() {
+        const now = new Date();
+        const locale = state.lang === "ar" ? "ar-SA" : "en-US";
+        document.getElementById("liveClock").textContent = now.toLocaleTimeString(locale, {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: true
+        });
+        document.getElementById("liveDate").textContent = now.toLocaleDateString(locale, {
+          weekday: "short",
+          year: "numeric",
+          month: "short",
+          day: "numeric"
+        });
+      }
+
+      setInterval(updateClock, 1000);
+
+      // =========================================================================
+      // 4. INTERACTIVE DYNAMIC CHART (CHART.JS)
+      // =========================================================================
+      let hudChartInstance = null;
+
+      function renderChart() {
+        const canvas = document.getElementById("dynamicHudChart");
+        const ctx = canvas.getContext("2d");
+
+        if (hudChartInstance) {
+          hudChartInstance.destroy();
+        }
+
+        const gradient = ctx.createLinearGradient(0, 0, 0, 240);
+        gradient.addColorStop(0, "rgba(34, 211, 238, 0.45)");
+        gradient.addColorStop(1, "rgba(59, 130, 246, 0.04)");
+
+        hudChartInstance = new Chart(ctx, {
+          type: state.chartType,
+          data: {
+            labels: state.chartData.labels,
+            datasets: [
+              {
+                label: state.lang === "ar" ? "الأداء / المؤشر" : "Performance Index",
+                data: state.chartData.values,
+                backgroundColor: state.chartType === "bar" ? "rgba(34, 211, 238, 0.35)" : gradient,
+                borderColor: "#22d3ee",
+                borderWidth: 2,
+                borderRadius: state.chartType === "bar" ? 8 : 0,
+                tension: 0.35,
+                fill: state.chartType === "line",
+                pointBackgroundColor: "#a5f3fc",
+                pointBorderColor: "#0284c7",
+                pointRadius: 4
+              }
+            ]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: {
+                labels: {
+                  color: "#bae6fd",
+                  font: { family: "Cairo, Inter, sans-serif", size: 12 }
+                }
+              }
+            },
+            scales: {
+              x: {
+                ticks: { color: "#94a3b8", font: { family: "JetBrains Mono, Cairo, sans-serif", size: 11 } },
+                grid: { color: "rgba(34, 211, 238, 0.08)" }
+              },
+              y: {
+                beginAtZero: true,
+                ticks: { color: "#94a3b8", font: { family: "JetBrains Mono, sans-serif", size: 11 } },
+                grid: { color: "rgba(34, 211, 238, 0.08)" }
+              }
+            }
+          }
+        });
+
+        // Update active chart type button styles
+        const barBtn = document.getElementById("chartTypeBar");
+        const lineBtn = document.getElementById("chartTypeLine");
+        if (state.chartType === "bar") {
+          barBtn.className = "rounded-lg bg-cyan-500/25 px-2.5 py-1 text-xs font-mono text-cyan-200 transition";
+          lineBtn.className = "rounded-lg px-2.5 py-1 text-xs font-mono text-slate-400 hover:text-cyan-200 transition";
+        } else {
+          lineBtn.className = "rounded-lg bg-cyan-500/25 px-2.5 py-1 text-xs font-mono text-cyan-200 transition";
+          barBtn.className = "rounded-lg px-2.5 py-1 text-xs font-mono text-slate-400 hover:text-cyan-200 transition";
+        }
+      }
+
+      document.getElementById("chartTypeBar").addEventListener("click", () => {
+        state.chartType = "bar";
+        saveState();
+        renderChart();
+      });
+
+      document.getElementById("chartTypeLine").addEventListener("click", () => {
+        state.chartType = "line";
+        saveState();
+        renderChart();
+      });
+
+      document.getElementById("chartUpdateForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const labelInput = document.getElementById("chartLabelInput");
+        const valueInput = document.getElementById("chartValueInput");
+        const label = labelInput.value.trim();
+        const val = parseFloat(valueInput.value);
+
+        if (!label || Number.isNaN(val)) {
+          showToast(state.lang === "ar" ? "أدخل تصنيفاً وقيمة رقمية صحيحة." : "Enter a valid label and numeric value.");
+          return;
+        }
+
+        const existingIdx = state.chartData.labels.findIndex(
+          (item) => item.toLowerCase() === label.toLowerCase()
+        );
+
+        if (existingIdx >= 0) {
+          state.chartData.values[existingIdx] = val;
+        } else {
+          if (state.chartData.labels.length >= 10) {
+            state.chartData.labels.shift();
+            state.chartData.values.shift();
+          }
+          state.chartData.labels.push(label);
+          state.chartData.values.push(val);
+        }
+
+        labelInput.value = "";
+        valueInput.value = "";
+        saveState();
+        renderChart();
+        showToast(i18n[state.lang].toastChartUpdated);
+      });
+
+      // =========================================================================
+      // 5. TASKS & REMINDERS CHECKLIST
+      // =========================================================================
+      function addTask(text, priority = "normal") {
+        const clean = text.trim();
+        if (!clean) return;
+        state.tasks.unshift({
+          id: Date.now() + Math.random(),
+          text: clean,
+          priority,
+          done: false
+        });
+        saveState();
+        renderTasks();
+        updateMetrics();
+      }
+
+      function renderTasks() {
+        const listEl = document.getElementById("taskList");
+        listEl.innerHTML = "";
+
+        if (state.tasks.length === 0) {
+          listEl.innerHTML = `
+            <li class="rounded-2xl border border-dashed border-cyan-400/20 p-6 text-center text-xs text-slate-400">
+              ${state.lang === "ar" ? "لا توجد مهام حالية. أضف مهمة جديدة للبدء." : "No tasks yet. Add one above to get started."}
+            </li>
+          `;
+          return;
+        }
+
+        const badgeColors = {
+          high: "border-rose-400/40 bg-rose-500/15 text-rose-300",
+          normal: "border-cyan-400/35 bg-cyan-500/15 text-cyan-200",
+          low: "border-slate-500/35 bg-slate-800/70 text-slate-300"
+        };
+
+        state.tasks.forEach((task) => {
+          const li = document.createElement("li");
+          li.className = "flex items-center justify-between gap-3 rounded-2xl border border-cyan-400/15 bg-slate-950/70 px-3.5 py-2.5 transition hover:border-cyan-400/35";
+
+          const leftWrap = document.createElement("div");
+          leftWrap.className = "flex items-center gap-3 min-w-0 flex-1";
+
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.checked = task.done;
+          checkbox.className = "h-4 w-4 rounded accent-cyan-400 cursor-pointer shrink-0";
+          checkbox.addEventListener("change", () => {
+            task.done = checkbox.checked;
+            saveState();
+            renderTasks();
+            updateMetrics();
+          });
+
+          const textSpan = document.createElement("span");
+          textSpan.textContent = task.text;
+          textSpan.className = `text-xs sm:text-sm truncate ${
+            task.done ? "line-through text-slate-500" : "text-cyan-50"
+          }`;
+
+          leftWrap.appendChild(checkbox);
+          leftWrap.appendChild(textSpan);
+
+          const rightWrap = document.createElement("div");
+          rightWrap.className = "flex items-center gap-2 shrink-0";
+
+          const prioBadge = document.createElement("span");
+          prioBadge.textContent = task.priority.toUpperCase();
+          prioBadge.className = `rounded-lg border px-2 py-0.5 font-mono text-[10px] ${badgeColors[task.priority] || badgeColors.normal}`;
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.textContent = "✕";
+          delBtn.className = "rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 transition";
+          delBtn.addEventListener("click", () => {
+            state.tasks = state.tasks.filter((t) => t.id !== task.id);
+            saveState();
+            renderTasks();
+            updateMetrics();
+          });
+
+          rightWrap.appendChild(prioBadge);
+          rightWrap.appendChild(delBtn);
+
+          li.appendChild(leftWrap);
+          li.appendChild(rightWrap);
+          listEl.appendChild(li);
+        });
+      }
+
+      document.getElementById("taskForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = document.getElementById("taskInput");
+        const prio = document.getElementById("taskPriority").value;
+        if (!input.value.trim()) return;
+        addTask(input.value, prio);
+        input.value = "";
+      });
+
+      document.getElementById("clearCompletedBtn").addEventListener("click", () => {
+        state.tasks = state.tasks.filter((t) => !t.done);
+        saveState();
+        renderTasks();
+        updateMetrics();
+      });
+
+      // =========================================================================
+      // 6. QUICK LINKS VAULT WITH PIN LOCK TOGGLE
+      // =========================================================================
+      function renderVault() {
+        const dict = i18n[state.lang];
+        const gatePanel = document.getElementById("pinGatePanel");
+        const unlockedPanel = document.getElementById("vaultUnlockedContent");
+        const promptTitle = document.getElementById("pinPromptTitle");
+        const promptDesc = document.getElementById("pinPromptDesc");
+        const pinInput = document.getElementById("pinInput");
+
+        if (state.vault.changingPin) {
+          gatePanel.classList.remove("hidden");
+          unlockedPanel.classList.add("hidden");
+          promptTitle.textContent = dict.pinChangeTitle;
+          promptDesc.textContent = dict.pinChangeDesc;
+          pinInput.value = "";
+          pinInput.focus();
+        } else if (state.vault.locked) {
+          gatePanel.classList.remove("hidden");
+          unlockedPanel.classList.add("hidden");
+          promptTitle.textContent = dict.pinLockedTitle;
+          promptDesc.textContent = dict.pinLockedDesc;
+          pinInput.value = "";
+        } else {
+          gatePanel.classList.add("hidden");
+          unlockedPanel.classList.remove("hidden");
+        }
+
+        const grid = document.getElementById("vaultLinksGrid");
+        grid.innerHTML = "";
+
+        state.vault.links.forEach((link) => {
+          const card = document.createElement("div");
+          card.className = "flex items-center justify-between gap-2 rounded-2xl border border-cyan-400/20 bg-slate-950/80 p-3.5 hover:border-cyan-400/45 transition";
+
+          const anchor = document.createElement("a");
+          anchor.href = link.url;
+          anchor.target = "_blank";
+          anchor.rel = "noopener noreferrer";
+          anchor.className = "min-w-0 flex-1 group";
+
+          const titleDiv = document.createElement("div");
+          titleDiv.textContent = link.name;
+          titleDiv.className = "text-sm font-semibold text-cyan-200 group-hover:text-cyan-300 truncate";
+
+          const urlDiv = document.createElement("div");
+          urlDiv.textContent = link.url;
+          urlDiv.className = "font-mono text-[11px] text-slate-400 truncate";
+
+          anchor.appendChild(titleDiv);
+          anchor.appendChild(urlDiv);
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.textContent = "✕";
+          removeBtn.className = "rounded-lg px-2 py-1 text-xs text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 transition";
+          removeBtn.addEventListener("click", () => {
+            state.vault.links = state.vault.links.filter((item) => item.id !== link.id);
+            saveState();
+            renderVault();
+            updateMetrics();
+          });
+
+          card.appendChild(anchor);
+          card.appendChild(removeBtn);
+          grid.appendChild(card);
+        });
+
+        updateMetrics();
+      }
+
+      document.getElementById("vaultToggleLockBtn").addEventListener("click", () => {
+        state.vault.changingPin = false;
+        if (!state.vault.locked) {
+          state.vault.locked = true;
+          saveState();
+          renderVault();
+        } else {
+          document.getElementById("pinInput").focus();
+          showToast(state.lang === "ar" ? "أدخل رمز PIN لفتح الخزنة." : "Enter PIN to unlock the vault.");
+        }
+      });
+
+      document.getElementById("vaultChangePinBtn").addEventListener("click", () => {
+        state.vault.changingPin = !state.vault.changingPin;
+        renderVault();
+      });
+
+      document.getElementById("pinSubmitBtn").addEventListener("click", () => {
+        const dict = i18n[state.lang];
+        const pinVal = document.getElementById("pinInput").value.trim();
+
+        if (state.vault.changingPin) {
+          if (pinVal.length < 4) {
+            showToast(dict.toastPinShort);
+            return;
+          }
+          state.vault.pin = pinVal;
+          state.vault.changingPin = false;
+          state.vault.locked = false;
+          saveState();
+          renderVault();
+          showToast(dict.toastPinUpdated);
+          return;
+        }
+
+        if (pinVal === state.vault.pin) {
+          state.vault.locked = false;
+          saveState();
+          renderVault();
+        } else {
+          showToast(dict.toastPinWrong);
+        }
+      });
+
+      document.getElementById("vaultAddForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const nameInput = document.getElementById("vaultNameInput");
+        const urlInput = document.getElementById("vaultUrlInput");
+        const name = nameInput.value.trim();
+        const url = urlInput.value.trim();
+
+        if (!name || !/^https?:\/\//i.test(url)) {
+          showToast(i18n[state.lang].toastInvalidUrl);
+          return;
+        }
+
+        state.vault.links.push({
+          id: Date.now() + Math.random(),
+          name,
+          url
+        });
+
+        nameInput.value = "";
+        urlInput.value = "";
+        saveState();
+        renderVault();
+        updateMetrics();
+      });
+
+      // =========================================================================
+      // 7. COMMAND CONSOLE, QUICK ACTIONS & SPEECH-TO-TEXT (STT)
+      // =========================================================================
+      function appendLog(sender, text) {
+        state.logs.push({
+          sender,
+          text,
+          time: formatShortTime(new Date())
+        });
+        if (state.logs.length > 60) {
+          state.logs = state.logs.slice(-60);
+        }
+        saveState();
+        renderLogs();
+      }
+
+      function renderLogs() {
+        const container = document.getElementById("consoleOutput");
+        container.innerHTML = "";
+
+        state.logs.forEach((entry) => {
+          const row = document.createElement("div");
+          const isUser = entry.sender === "user";
+
+          row.className = `flex flex-col rounded-2xl px-3.5 py-2.5 ${
+            isUser
+              ? "bg-blue-600/20 border border-blue-400/25 ms-6 text-blue-100"
+              : "bg-cyan-950/45 border border-cyan-400/25 me-6 text-cyan-100"
+          }`;
+
+          const meta = document.createElement("div");
+          meta.className = "flex items-center justify-between text-[10px] font-mono opacity-75 mb-1";
+          meta.innerHTML = `<span>${isUser ? "USER" : "J.A.R.V.I.S"}</span><span>${entry.time}</span>`;
+
+          const body = document.createElement("div");
+          body.textContent = entry.text;
+
+          row.appendChild(meta);
+          row.appendChild(body);
+          container.appendChild(row);
+        });
+
+        container.scrollTop = container.scrollHeight;
+      }
+
+      function processCommand(rawText) {
+        const cmd = rawText.trim();
+        if (!cmd) return;
+
+        appendLog("user", cmd);
+        const lower = cmd.toLowerCase();
+        let reply = "";
+
+        // Add task command (Arabic or English)
+        if (lower.startsWith("add task ") || lower.startsWith("أضف مهمة ")) {
+          const taskTitle = cmd.replace(/^(add task|أضف مهمة)\s+/i, "").trim();
+          if (taskTitle) {
+            addTask(taskTitle, "normal");
+            reply =
+              state.lang === "ar"
+                ? `تمت إضافة المهمة: "${taskTitle}" إلى قائمة المهام.`
+                : `Task added to checklist: "${taskTitle}".`;
+          }
+        } else if (lower.includes("time") || lower.includes("وقت") || lower.includes("ساعة")) {
+          const nowStr = new Date().toLocaleTimeString(state.lang === "ar" ? "ar-SA" : "en-US", {
+            hour: "2-digit",
+            minute: "2-digit"
+          });
+          reply =
+            state.lang === "ar"
+              ? `الساعة الآن ${nowStr}. جميع الأنظمة تعمل بدقة.`
+              : `Current time is ${nowStr}. All systems nominal.`;
+        } else if (lower.includes("focus") || lower.includes("تركيز")) {
+          state.focusScore = 98;
+          document.getElementById("focusSlider").value = 98;
+          saveState();
+          updateMetrics();
+          reply =
+            state.lang === "ar"
+              ? "تم تفعيل وضع التركيز العالي ورفع المؤشر إلى 98%."
+              : "High focus mode engaged. Focus index calibrated to 98%.";
+        } else if (lower.includes("status") || lower.includes("حالة") || lower.includes("تقرير")) {
+          const pending = state.tasks.filter((t) => !t.done).length;
+          reply =
+            state.lang === "ar"
+              ? `تقرير الحالة: لديك ${pending} مهام نشطة، ومؤشر التركيز ${state.focusScore}%، والاتصال مستقر.`
+              : `Status report: ${pending} active tasks, focus at ${state.focusScore}%, connection nominal.`;
+        } else {
+          reply =
+            state.lang === "ar"
+              ? `تم استلام الأمر "${cmd}". يمكنك قول "حالة النظام" أو "أضف مهمة ..." أو "وضع التركيز".`
+              : `Command received: "${cmd}". Try "status", "add task ...", or "focus mode".`;
+        }
+
+        appendLog("jarvis", reply);
+        speak(reply);
+      }
+
+      document.getElementById("commandForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = document.getElementById("commandInput");
+        const val = input.value;
+        input.value = "";
+        processCommand(val);
+      });
+
+      document.querySelectorAll(".quick-cmd-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const action = btn.getAttribute("data-quick-cmd");
+          if (action === "clear") {
+            state.logs = [];
+            saveState();
+            renderLogs();
+            return;
+          }
+          if (action === "status") {
+            processCommand(state.lang === "ar" ? "تقرير الحالة" : "status report");
+          } else if (action === "time") {
+            processCommand(state.lang === "ar" ? "الوقت الآن" : "current time");
+          } else if (action === "focus") {
+            processCommand(state.lang === "ar" ? "وضع التركيز" : "focus mode");
+          }
+        });
+      });
+
+      // Speech-to-Text (Web Speech API)
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const micBtn = document.getElementById("micBtn");
+      const voiceBadge = document.getElementById("voiceStatusBadge");
+
+      if (SpeechRecognition) {
+        const recognition = new SpeechRecognition();
+        recognition.interimResults = false;
+        recognition.maxAlternatives = 1;
+
+        micBtn.addEventListener("click", () => {
+          recognition.lang = state.lang === "ar" ? "ar-SA" : "en-US";
+          try {
+            recognition.start();
+            voiceBadge.textContent = i18n[state.lang].listening;
+            voiceBadge.className = "rounded-full border border-emerald-400/50 bg-emerald-500/20 px-3 py-1 text-xs font-mono text-emerald-300 animate-pulse";
+          } catch (err) {
+            showToast(state.lang === "ar" ? "الميكروفون قيد التشغيل بالفعل." : "Microphone is already active.");
+          }
+        });
+
+        recognition.onresult = (event) => {
+          const transcript = event.results[0][0].transcript;
+          document.getElementById("commandInput").value = transcript;
+          processCommand(transcript);
+        };
+
+        recognition.onend = () => {
+          voiceBadge.textContent = i18n[state.lang].standby;
+          voiceBadge.className = "rounded-full border border-cyan-400/25 bg-slate-900/80 px-3 py-1 text-xs font-mono text-cyan-300";
+        };
+
+        recognition.onerror = () => {
+          voiceBadge.textContent = i18n[state.lang].standby;
+          voiceBadge.className = "rounded-full border border-cyan-400/25 bg-slate-900/80 px-3 py-1 text-xs font-mono text-cyan-300";
+          showToast(state.lang === "ar" ? "تعذر التقاط الصوت. تأكد من صلاحية الميكروفون." : "Could not capture speech. Check mic permissions.");
+        };
+      } else {
+        micBtn.addEventListener("click", () => {
+          showToast(state.lang === "ar" ? "التعرف الصوتي غير مدعوم في هذا المتصفح." : "Speech recognition is not supported in this browser.");
+        });
+      }
+
+      // =========================================================================
+      // 8. METRICS, FOCUS SLIDER, TTS TOGGLE & LANGUAGE SWITCHER
+      // =========================================================================
+      function updateMetrics() {
+        const dict = i18n[state.lang];
+        const activeCount = state.tasks.filter((t) => !t.done).length;
+        const doneCount = state.tasks.filter((t) => t.done).length;
+
+        document.getElementById("activeTasksCount").textContent = activeCount;
+        document.getElementById("completedTasksSub").textContent = `${doneCount} ${dict.completedSuffix}`;
+        document.getElementById("vaultLinksCount").textContent = state.vault.links.length;
+
+        const lockStatusEl = document.getElementById("vaultLockStateText");
+        if (state.vault.locked) {
+          lockStatusEl.textContent = dict.vaultLocked;
+          lockStatusEl.className = "mt-1 text-[11px] text-amber-300";
+        } else {
+          lockStatusEl.textContent = dict.vaultUnlocked;
+          lockStatusEl.className = "mt-1 text-[11px] text-emerald-300";
+        }
+
+        document.getElementById("focusScoreValue").textContent = `${state.focusScore}%`;
+        document.getElementById("focusSliderVal").textContent = `${state.focusScore}%`;
+        document.getElementById("focusScoreBar").style.width = `${state.focusScore}%`;
+      }
+
+      const focusSlider = document.getElementById("focusSlider");
+      focusSlider.value = state.focusScore;
+      focusSlider.addEventListener("input", () => {
+        state.focusScore = parseInt(focusSlider.value, 10);
+        saveState();
+        updateMetrics();
+      });
+
+      document.getElementById("ttsToggleBtn").addEventListener("click", () => {
+        state.ttsEnabled = !state.ttsEnabled;
+        saveState();
+        applyLanguageUI();
+      });
+
+      document.getElementById("langToggleBtn").addEventListener("click", () => {
+        state.lang = state.lang === "ar" ? "en" : "ar";
+        saveState();
+        applyLanguageUI();
+      });
+
+      function applyLanguageUI() {
+        const dict = i18n[state.lang];
+        document.documentElement.lang = dict.lang;
+        document.documentElement.dir = dict.dir;
+
+        document.getElementById("subtitleText").textContent = dict.subtitle;
+        document.getElementById("ttsLabel").textContent = state.ttsEnabled ? dict.ttsOn : dict.ttsOff;
+        document.getElementById("ttsWavePath").style.opacity = state.ttsEnabled ? "1" : "0.2";
+
+        document.getElementById("consoleTitle").textContent = dict.consoleTitle;
+        document.getElementById("commandInput").placeholder = dict.cmdPlaceholder;
+        document.getElementById("sendBtnText").textContent = dict.sendBtn;
+        document.getElementById("voiceStatusBadge").textContent = dict.standby;
+
+        const quickBtns = document.querySelectorAll(".quick-cmd-btn");
+        quickBtns.forEach((b) => {
+          const k = b.getAttribute("data-quick-cmd");
+          if (k === "status") b.textContent = dict.quickStatus;
+          if (k === "time") b.textContent = dict.quickTime;
+          if (k === "focus") b.textContent = dict.quickFocus;
+          if (k === "clear") b.textContent = dict.quickClear;
+        });
+
+        document.getElementById("metricsTitle").textContent = dict.metricsTitle;
+        document.getElementById("metricTasksLabel").textContent = dict.metricTasksLabel;
+        document.getElementById("metricVaultLabel").textContent = dict.metricVaultLabel;
+        document.getElementById("metricFocusLabel").textContent = dict.metricFocusLabel;
+        document.getElementById("metricLatencyLabel").textContent = dict.metricLatencyLabel;
+        document.getElementById("metricLinkStatus").textContent = dict.metricLinkStatus;
+        document.getElementById("focusSliderLabel").textContent = dict.focusSliderLabel;
+
+        document.getElementById("chartSectionTitle").textContent = dict.chartSectionTitle;
+        document.getElementById("chartSectionDesc").textContent = dict.chartSectionDesc;
+        document.getElementById("chartLabelInput").placeholder = dict.chartLabelPlaceholder;
+        document.getElementById("chartValueInput").placeholder = dict.chartValuePlaceholder;
+        document.getElementById("chartAddBtn").textContent = dict.chartAddBtn;
+
+        document.getElementById("tasksTitle").textContent = dict.tasksTitle;
+        document.getElementById("tasksSubtitle").textContent = dict.tasksSubtitle;
+        document.getElementById("clearCompletedBtn").textContent = dict.clearCompletedBtn;
+        document.getElementById("taskInput").placeholder = dict.taskPlaceholder;
+        document.getElementById("taskForm").querySelector("button[type='submit']").textContent = dict.addTaskBtn;
+
+        const prioSelect = document.getElementById("taskPriority");
+        prioSelect.options[0].text = dict.prioHigh;
+        prioSelect.options[1].text = dict.prioNormal;
+        prioSelect.options[2].text = dict.prioLow;
+
+        document.getElementById("vaultTitle").textContent = dict.vaultTitle;
+        document.getElementById("vaultSubtitle").textContent = dict.vaultSubtitle;
+        document.getElementById("vaultToggleLockBtn").textContent = dict.vaultToggleLock;
+        document.getElementById("vaultChangePinBtn").textContent = dict.vaultChangePin;
+        document.getElementById("pinConfirmBtn").textContent = dict.pinConfirmBtn;
+        document.getElementById("vaultNameInput").placeholder = dict.vaultNamePlaceholder;
+        document.getElementById("vaultUrlInput").placeholder = dict.vaultUrlPlaceholder;
+        document.getElementById("vaultAddForm").querySelector("button[type='submit']").textContent = dict.vaultSaveBtn;
+
+        updateClock();
+        updateMetrics();
+        renderTasks();
+        renderVault();
+        renderLogs();
+        renderChart();
+      }
+
+      // Boot sequence
+      window.addEventListener("DOMContentLoaded", () => {
+        applyLanguageUI();
+      });
+    })();
+  </script>
+</body>
+</html>
